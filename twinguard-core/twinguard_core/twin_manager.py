@@ -104,7 +104,7 @@ class TwinManager:
 
     # -- lifecycle -----------------------------------------------------------
 
-    def create_snapshot(self) -> SnapshotMeta:
+    def create_snapshot(self, *, created_at: datetime | None = None) -> SnapshotMeta:
         """Copy current state into the twin table and return its metadata.
 
         Never mutates the source store.
@@ -114,11 +114,14 @@ class TwinManager:
         state = self._read_state()
         rules = self._data_store.get_business_rules()
 
+        snapshot_time = created_at or datetime.now(timezone.utc)
         meta = SnapshotMeta(
             snapshot_id=snapshot_id,
             source_version=self._data_store.get_version(),
-            created_at=datetime.now(timezone.utc),
-            freshness_status=self._freshness_status(state, rules.freshness_limit_hours),
+            created_at=snapshot_time,
+            freshness_status=self._freshness_status(
+                state, rules.freshness_limit_hours, snapshot_time
+            ),
         )
 
         # Persist before publishing so a snapshot is never visible unless its
@@ -174,7 +177,9 @@ class TwinManager:
 
     # -- data quality --------------------------------------------------------
 
-    def run_data_quality_checks(self, snapshot_id: str) -> list[DataQualityIssue]:
+    def run_data_quality_checks(
+        self, snapshot_id: str, *, as_of: datetime | None = None
+    ) -> list[DataQualityIssue]:
         """Full-snapshot check. See module docstring for why it is not scoped.
 
         Emits, in this order: missing_field, stale_timestamp, duplicate_record,
@@ -183,7 +188,7 @@ class TwinManager:
         """
         state = self.get_snapshot_state(snapshot_id)
         rules = self._data_store.get_business_rules()
-        now = datetime.now(timezone.utc)
+        now = as_of or datetime.now(timezone.utc)
 
         issues: list[DataQualityIssue] = []
 
@@ -413,14 +418,17 @@ class TwinManager:
         }
 
     @staticmethod
-    def _freshness_status(state: dict, freshness_limit_hours: int) -> str:
+    def _freshness_status(
+        state: dict, freshness_limit_hours: int, as_of: datetime | None = None
+    ) -> str:
         synced = [r.last_synced_at for r in state["inventory"]]
         if not synced:
             return "unknown"
         newest = max(synced)
         if newest.tzinfo is None:
             newest = newest.replace(tzinfo=timezone.utc)
-        age_hours = (datetime.now(timezone.utc) - newest).total_seconds() / 3600.0
+        now = as_of or datetime.now(timezone.utc)
+        age_hours = (now - newest).total_seconds() / 3600.0
         if age_hours > freshness_limit_hours:
             return "stale"
         return "fresh"

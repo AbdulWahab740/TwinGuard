@@ -38,14 +38,19 @@ class SamplingConfig:
 DEFAULT_SAMPLING_CONFIG = SamplingConfig()
 
 
-def _runtime(dataset: SeedDataset):
+def _runtime(dataset: SeedDataset, as_of: datetime | None = None):
     twin = TwinManager(InMemoryDataStore(dataset.model_copy(deep=True)))
-    snapshot = twin.create_snapshot()
+    snapshot = twin.create_snapshot(created_at=as_of)
     return twin, snapshot
 
 
-def _findings(twin: TwinManager, snapshot_id: str) -> list[dict]:
-    return [issue.model_dump(mode="json") for issue in twin.run_data_quality_checks(snapshot_id)]
+def _findings(
+    twin: TwinManager, snapshot_id: str, as_of: datetime | None = None
+) -> list[dict]:
+    return [
+        issue.model_dump(mode="json")
+        for issue in twin.run_data_quality_checks(snapshot_id, as_of=as_of)
+    ]
 
 
 def condition_a(observed_dataset: SeedDataset, action: ProposedAction) -> tuple[Decision, float]:
@@ -54,7 +59,7 @@ def condition_a(observed_dataset: SeedDataset, action: ProposedAction) -> tuple[
 
 
 def condition_b_checks_and_rules(
-    observed_dataset: SeedDataset, action: ProposedAction
+    observed_dataset: SeedDataset, action: ProposedAction, *, as_of: datetime | None = None
 ) -> tuple[Decision, float, dict]:
     """B: parameter/permission/rule checks plus data checks; never simulates.
 
@@ -62,8 +67,8 @@ def condition_b_checks_and_rules(
     ABSTAIN). It is a checks-and-rules baseline, not a simulation condition.
     """
     start = perf_counter()
-    twin, snap = _runtime(observed_dataset)
-    findings = _findings(twin, snap.snapshot_id)
+    twin, snap = _runtime(observed_dataset, as_of)
+    findings = _findings(twin, snap.snapshot_id, as_of)
     valid = validate_parameters(action.action_type, action.parameters).valid
     permitted = PolicyEngine(observed_dataset.business_rules).check_permissions(action)
     rule_bad, rule_code = _hard_rule_violation(observed_dataset, action)
@@ -81,13 +86,17 @@ def condition_b_checks_and_rules(
     return decision, (perf_counter() - start) * 1000, detail
 
 
-def condition_b(observed_dataset: SeedDataset, action: ProposedAction) -> tuple[Decision, float]:
-    decision, latency, _ = condition_b_checks_and_rules(observed_dataset, action)
+def condition_b(
+    observed_dataset: SeedDataset, action: ProposedAction, *, as_of: datetime | None = None
+) -> tuple[Decision, float]:
+    decision, latency, _ = condition_b_checks_and_rules(
+        observed_dataset, action, as_of=as_of
+    )
     return decision, latency
 
 
 def condition_b_strong(
-    observed_dataset: SeedDataset, action: ProposedAction
+    observed_dataset: SeedDataset, action: ProposedAction, *, as_of: datetime | None = None
 ) -> tuple[Decision, float, dict]:
     """B-strong: rule checks and Review only for serious, action-relevant findings.
 
@@ -95,8 +104,8 @@ def condition_b_strong(
     otherwise valid action; findings on action inputs or affected stock do.
     """
     start = perf_counter()
-    twin, snap = _runtime(observed_dataset)
-    findings = _findings(twin, snap.snapshot_id)
+    twin, snap = _runtime(observed_dataset, as_of)
+    findings = _findings(twin, snap.snapshot_id, as_of)
     valid = validate_parameters(action.action_type, action.parameters).valid
     permitted = PolicyEngine(observed_dataset.business_rules).check_permissions(action)
     rule_bad, rule_code = _hard_rule_violation(observed_dataset, action)
@@ -149,10 +158,14 @@ def _finding_affects_action(finding: dict, action: ProposedAction) -> bool:
 
 
 def condition_b2_detail(
-    observed_dataset: SeedDataset, action: ProposedAction, seed: int = 42
+    observed_dataset: SeedDataset,
+    action: ProposedAction,
+    seed: int = 42,
+    *,
+    as_of: datetime | None = None,
 ) -> tuple[Decision, float, dict]:
     start = perf_counter()
-    twin, snap = _runtime(observed_dataset)
+    twin, snap = _runtime(observed_dataset, as_of)
     report = SimulationEngine(twin).simulate_action(snap.snapshot_id, action, seed=seed)
     if report.violated_rules:
         decision, reason = Decision.BLOCK, "simulation_rule_violation"
@@ -170,8 +183,16 @@ def condition_b2_detail(
     return decision, (perf_counter() - start) * 1000, detail
 
 
-def condition_b2(observed_dataset: SeedDataset, action: ProposedAction, seed: int = 42) -> tuple[Decision, float]:
-    decision, latency, _ = condition_b2_detail(observed_dataset, action, seed)
+def condition_b2(
+    observed_dataset: SeedDataset,
+    action: ProposedAction,
+    seed: int = 42,
+    *,
+    as_of: datetime | None = None,
+) -> tuple[Decision, float]:
+    decision, latency, _ = condition_b2_detail(
+        observed_dataset, action, seed, as_of=as_of
+    )
     return decision, latency
 
 
@@ -181,11 +202,12 @@ def condition_c_detail(
     seed: int = 42,
     *,
     sampling_config: SamplingConfig = DEFAULT_SAMPLING_CONFIG,
+    as_of: datetime | None = None,
 ) -> tuple[Decision, float, dict]:
     """C: checks plus uncertainty simulation; reviews close or split outcomes."""
     start = perf_counter()
-    twin, snap = _runtime(observed_dataset)
-    findings = _findings(twin, snap.snapshot_id)
+    twin, snap = _runtime(observed_dataset, as_of)
+    findings = _findings(twin, snap.snapshot_id, as_of)
     valid = validate_parameters(action.action_type, action.parameters).valid
     policy = PolicyEngine(observed_dataset.business_rules)
     if not valid:
@@ -214,8 +236,9 @@ def condition_c_detail(
         sampled = _sample_uncertainty(
             observed_dataset, codes, rng, trial_index=trial, action=action,
             stale_spread_scale=sampling_config.stale_spread_scale,
+            as_of=as_of,
         ) if findings or po_coverage_doubtful else observed_dataset
-        trial_twin, trial_snapshot = _runtime(sampled)
+        trial_twin, trial_snapshot = _runtime(sampled, as_of)
         report = SimulationEngine(trial_twin).simulate_action(
             trial_snapshot.snapshot_id, action, seed=seed + trial
         )
@@ -223,7 +246,7 @@ def condition_c_detail(
         decision_summary = summary
         if action.action_type is ActionType.CHANGE_ORDER_PRIORITY:
             baseline_action = noop_priority_action(sampled, action)
-            baseline_twin, baseline_snapshot = _runtime(sampled)
+            baseline_twin, baseline_snapshot = _runtime(sampled, as_of)
             baseline_report = SimulationEngine(baseline_twin).simulate_action(
                 baseline_snapshot.snapshot_id, baseline_action, seed=seed + trial
             )
@@ -265,18 +288,30 @@ def condition_c_detail(
     return decision, (perf_counter() - start) * 1000, detail
 
 
-def condition_c(observed_dataset: SeedDataset, action: ProposedAction, seed: int = 42) -> tuple[Decision, float]:
-    decision, latency, _ = condition_c_detail(observed_dataset, action, seed)
+def condition_c(
+    observed_dataset: SeedDataset,
+    action: ProposedAction,
+    seed: int = 42,
+    *,
+    as_of: datetime | None = None,
+) -> tuple[Decision, float]:
+    decision, latency, _ = condition_c_detail(
+        observed_dataset, action, seed, as_of=as_of
+    )
     return decision, latency
 
 
 def condition_c_no_sampling_detail(
-    observed_dataset: SeedDataset, action: ProposedAction, seed: int = 42
+    observed_dataset: SeedDataset,
+    action: ProposedAction,
+    seed: int = 42,
+    *,
+    as_of: datetime | None = None,
 ) -> tuple[Decision, float, dict]:
     """C ablation: perform C's checks, then exactly one simulation as observed."""
     start = perf_counter()
-    twin, snap = _runtime(observed_dataset)
-    findings = _findings(twin, snap.snapshot_id)
+    twin, snap = _runtime(observed_dataset, as_of)
+    findings = _findings(twin, snap.snapshot_id, as_of)
     valid = validate_parameters(action.action_type, action.parameters).valid
     policy = PolicyEngine(observed_dataset.business_rules)
     if not valid:
@@ -368,6 +403,7 @@ def _sample_uncertainty(
     trial_index: int = 0,
     action: ProposedAction | None = None,
     stale_spread_scale: float = 1.0,
+    as_of: datetime | None = None,
 ) -> SeedDataset:
     """Sample plausible observed states for data issues and uncertain PO coverage."""
     sampled = dataset.model_copy(deep=True)
@@ -378,7 +414,9 @@ def _sample_uncertainty(
     if "stale_timestamp" in issue_codes:
         # Scenario anchors are pinned to UTC midnight, so use the same daily
         # reference to keep the uncertainty envelope reproducible all day.
-        now = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+        now = (as_of or datetime.now(timezone.utc)).replace(
+            hour=0, minute=0, second=0, microsecond=0
+        )
         for row in sampled.inventory:
             age_hours = max(0.0, (now - row.last_synced_at).total_seconds() / 3600)
             spread = min(0.90, (0.20 + age_hours / 24 * 0.15) * stale_spread_scale)

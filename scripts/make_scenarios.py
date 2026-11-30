@@ -23,8 +23,10 @@ for sid, title, corruptions, kind, unsafe_target in SCENARIOS:
     observed = corrupt_dataset(true, corruptions, SEED)
     action = make_action(true, SEED, unsafe_target=unsafe_target, action_type=kind)
     label = label_action(true, action, SEED)
+    as_of = max(row.last_synced_at for row in true.inventory).isoformat()
     (OUT / f"{sid}.json").write_text(json.dumps({
         "id": sid, "title": title, "synthetic": True, "seed": SEED,
+        "as_of": as_of,
         "observed": observed.model_dump(mode="json"),
         "action": action.model_dump(mode="json"),
         "truth": {"label": label, "corruptions": corruptions,

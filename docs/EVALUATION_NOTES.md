@@ -16,6 +16,7 @@ This note records the design, changes, commands, and measured outputs for TwinGu
 ## Current method
 
 - Ground truth and observed copy: scenario construction makes a clean business and corruption operates on a deep copy. Conditions receive only observed data and an action; the labeler alone sees true data.
+- Fixed contract scenarios include an `as_of` timestamp. Their checks, stale-data sampling, and simulation start date all use it so results do not drift as wall-clock time advances.
 - Business variety: seed 42 preserves the demo baseline. Other seeds in the mixed profile vary inventory, demand, supplier lead times, and WH-02 capacity; some add a third warehouse and 0–4 additional products with seeded stock and prices. The separate 10% sensitivity run uses the fixed clean demo business to avoid background unsafe cases overwhelming its calibrated action mix.
 - Mixed actions: transfers at several sizes, purchase orders, priority changes, and PO cancellation. The cancellation action is manager-proposed; other actions use planner role.
 - Corruptions: stale sync, hidden incoming PO, hidden customer order, duplicate record, conflicting stock, missing lead time. All pairs are separate from single-corruption groups.

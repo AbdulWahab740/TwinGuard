@@ -6,7 +6,7 @@ Section 4.2.
 
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
@@ -77,6 +77,18 @@ def test_create_snapshot_goes_through_the_data_store_interface(
 def test_freshness_status_is_stale_when_the_sync_is_old():
     twin = TwinManager(InMemoryDataStore(demo_stale()))
     assert twin.create_snapshot().freshness_status == "stale"
+
+
+def test_snapshot_and_data_checks_use_an_explicit_as_of_time():
+    as_of = datetime(2026, 11, 1, tzinfo=timezone.utc)
+    twin = TwinManager(InMemoryDataStore(demo_baseline(now=as_of)))
+    snapshot = twin.create_snapshot(created_at=as_of)
+
+    assert snapshot.freshness_status == "fresh"
+    issues = twin.run_data_quality_checks(
+        snapshot.snapshot_id, as_of=as_of + timedelta(days=2)
+    )
+    assert any(issue.code == "stale_timestamp" for issue in issues)
 
 
 def test_freshness_status_is_unknown_without_inventory(baseline_dataset: SeedDataset):
