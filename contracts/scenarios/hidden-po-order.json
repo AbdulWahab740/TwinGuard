@@ -3,6 +3,7 @@
   "title": "Hidden purchase order, new order",
   "synthetic": true,
   "seed": 42,
+  "as_of": "2026-11-01T12:47:17Z",
   "observed": {
     "products": [
       {
