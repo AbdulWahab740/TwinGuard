@@ -1,0 +1,54 @@
+@import "./styles/app.css";
+
+.skip-link {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 100;
+  padding: 10px 14px;
+  transform: translateY(-160%);
+  border: 2px solid var(--ink);
+  background: var(--label);
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.skip-link:focus {
+  transform: translateY(0);
+}
+
+.app-status {
+  padding: 12px 18px;
+  border-bottom: 2px solid var(--ink);
+  background: var(--label);
+  color: var(--ink);
+}
+
+.app-status[data-error="true"] {
+  background: #fff0ee;
+  color: #8f1d15;
+}
+
+@media (max-width: 480px) {
+  .rail {
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    overflow-x: auto;
+  }
+
+  .nav {
+    flex: 0 0 58px;
+  }
+
+  .main {
+    padding: 14px;
+  }
+
+  .box {
+    padding: 16px;
+  }
+
+  .top {
+    gap: 10px;
+  }
+}
